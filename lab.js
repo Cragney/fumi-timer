@@ -241,7 +241,21 @@ async function boot(){
  gl.uniform3fv(gl.getUniformLocation(p,'keys[0]'),mats.flatMap(m=>m[4].match(/../g).map(x=>parseInt(x,16)/255)))
  program=p;draw()
 }
-boot().catch(e=>{$('#note').textContent=e.message;console.error(e)})
+const welcome=$('#welcome')
+function startWelcomeExit(){
+ if(!welcome||welcome.classList.contains('welcome-out')||getComputedStyle(welcome).display==='none')return
+ try{sessionStorage.setItem('fumiWelcomeSeen','1')}catch{}
+ welcome.classList.add('welcome-out')
+ setTimeout(()=>welcome.remove(),1000)
+}
+boot().then(()=>{
+ if(!welcome)return
+ const minShow=matchMedia('(prefers-reduced-motion: reduce)').matches?650:1900
+ setTimeout(startWelcomeExit,Math.max(0,minShow-performance.now()))
+}).catch(e=>{
+ $('#note').textContent=e.message;console.error(e)
+ startWelcomeExit()
+})
 
 const timerConfig=window.FumiTimerConfig
 function syncTimerSummary(){
@@ -251,7 +265,6 @@ function syncTimerSummary(){
 $('#timer-settings').onclick=()=>{location.href='settings.html'}
 window.addEventListener('storage',e=>{if(e.key===timerConfig.KEY||e.key===null)syncTimerSummary()})
 syncTimerSummary()
-
 
 
 
