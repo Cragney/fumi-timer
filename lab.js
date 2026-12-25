@@ -250,8 +250,9 @@ function startWelcomeExit(){
 }
 boot().then(()=>{
  if(!welcome)return
- const minShow=matchMedia('(prefers-reduced-motion: reduce)').matches?650:1900
- setTimeout(startWelcomeExit,Math.max(0,minShow-performance.now()))
+ welcome.classList.add('is-visible')
+ const showFor=matchMedia('(prefers-reduced-motion: reduce)').matches?900:2000
+ setTimeout(startWelcomeExit,showFor)
 }).catch(e=>{
  $('#note').textContent=e.message;console.error(e)
  startWelcomeExit()
@@ -265,7 +266,6 @@ function syncTimerSummary(){
 $('#timer-settings').onclick=()=>{location.href='settings.html'}
 window.addEventListener('storage',e=>{if(e.key===timerConfig.KEY||e.key===null)syncTimerSummary()})
 syncTimerSummary()
-
 
 
 
