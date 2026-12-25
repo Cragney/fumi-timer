@@ -1,5 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>透光研究室 · 02</title>
+<script>try{if(sessionStorage.getItem('fumiWelcomeSeen'))document.documentElement.classList.add('fumi-welcomed')}catch(e){}</script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#111218;color:#eeeef4;font:14px "Segoe UI","Microsoft YaHei",sans-serif;--gold:#f5c798}
 header,nav,label,.line{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -34,7 +35,21 @@ article:has(.expanded){position:static}
 body:has(.expanded) :is(header,aside,nav,#note){display:none}
 #stage.expanded canvas{cursor:zoom-in}
 #stage:fullscreen canvas{cursor:default}
+#welcome{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;overflow:hidden;background:radial-gradient(1100px 760px at 50% 46%,#2b2436 0%,#171622 52%,#0a0b13 100%);color:#ffe2b3;opacity:1;visibility:visible;pointer-events:auto;transition:opacity .9s ease,visibility 0s linear 0s}
+#welcome:before{content:"";position:absolute;inset:-15%;background:radial-gradient(closest-side,rgba(245,199,152,.16),transparent 70%);animation:welcomeBreath 3.6s ease-out both;pointer-events:none}
+.welcome-inner{position:relative;text-align:center;padding:0 24px}
+.welcome-word{display:flex;justify-content:center;gap:clamp(24px,4vw,64px);font:400 clamp(76px,12vw,164px)/1.08 "STKaiti","KaiTi","Kaiti SC","FangSong","Songti SC","SimSun",serif;text-shadow:0 0 48px rgba(245,199,152,.25),0 6px 24px rgba(0,0,0,.35)}
+.welcome-word span{display:inline-block;opacity:0;animation:welcomeIn 1s cubic-bezier(.2,.72,.25,1) forwards}
+.welcome-word span:last-child{animation-delay:.22s}
+.welcome-rule{height:1px;width:min(42vw,240px);margin:clamp(16px,2.4vw,30px) auto 0;background:linear-gradient(90deg,transparent,rgba(245,199,152,.9),transparent);opacity:0;animation:welcomeRule 1.2s .45s ease forwards}
+@keyframes welcomeIn{0%{opacity:0;transform:translateY(16px);filter:blur(8px)}100%{opacity:1;transform:none;filter:blur(0)}}
+@keyframes welcomeRule{0%{opacity:0;transform:scaleX(.2)}100%{opacity:.85;transform:scaleX(1)}}
+@keyframes welcomeBreath{0%{opacity:0;transform:scale(.86)}100%{opacity:1;transform:scale(1)}}
+#welcome.welcome-out{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .9s ease,visibility 0s linear .9s}
+html.fumi-welcomed #welcome{display:none}
+@media(prefers-reduced-motion:reduce){#welcome:before,.welcome-word span,.welcome-rule{animation:none;opacity:1;filter:none;transform:none}#welcome{transition:opacity .2s linear}}
 </style>
+<div id="welcome" role="status" aria-label="欢迎"><div class="welcome-inner"><div class="welcome-word" aria-hidden="true"><span>欢</span><span>迎</span></div><div class="welcome-rule" aria-hidden="true"></div></div></div>
 <header><b><em>02 /</em>透光研究室</b><small>二维漫射背光　·　动态实验</small><button id="full">⛶　返回番茄钟</button></header>
 <main><article><nav><button>高清底图</button><button>分割掩码</button><button>透光率</button><button class="active">渲染结果</button></nav>
 <div id="stage" class="expanded"><canvas width="2751" height="1600"></canvas><div id="timer"></div><button id="leave">透光研究室</button></div><small id="note">正在读取本地贴图…</small></article>
@@ -42,7 +57,6 @@ body:has(.expanded) :is(header,aside,nav,#note){display:none}
 <div id="global"></div><hr><div class="line"><button id="dynamic">动态光照</button><button id="whole">人物微动</button><button id="layers">纸牌骰子</button></div><div id="motion"></div><hr><div class="line"><h3>材质透光率</h3><small>上限 %</small></div><div id="materials"></div>
 <div class="line"><small>保留各材质的透光下限</small><button id="reset">恢复默认</button></div><hr><div class="line"><h3>番茄钟时长</h3><button id="timer-settings">打开设置页 ↗</button></div><div class="line"><small id="duration-summary">专注 25 分钟 · 休息 5 分钟</small></div></aside></main>
 <script src="assets.js"></script><script src="subject.js"></script><script src="timer-config.js"></script><script src="lab.js"></script><script src="timer.js"></script></html>
-
 
 
 
