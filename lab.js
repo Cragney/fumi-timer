@@ -11,6 +11,8 @@ const mats=[
  ['扑克牌骰子',65,95,.78,'ff2d69',[1,.72,.93]],
  ['背景环境',8,32,1.4,'37304a',[.76,.78,1]]]
 let mode=3,on=true,program
+let customOn=false,customWidth=1,customHeight=1,customTexture=null,customRecord=null,bgBusy=false
+const BG_DB='fumiTimerMedia',BG_STORE='backgrounds',BG_KEY='custom',BG_MAX_DIM=4096,BG_MAX_FILE=64*1024*1024,BG_MAX_KEEP=12*1024*1024
 const knobs=[]
 function knob(parent,name,min,max,val,suffix,color){
  const label=document.createElement('label')
@@ -66,7 +68,7 @@ let floatTime=0, easeIn=0
 $('#whole').onclick=()=>{whole=!whole;panFade=0;switches();view(3)}
 function frame(now){
  requestAnimationFrame(frame)
- if(!program||!on||mode!==3||(!dynamic&&!layers&&!whole)){last=now;return}
+ if(!program||!on||mode!==3||customOn||(!dynamic&&!layers&&!whole)){last=now;return}
 
  if(now-last<32)return
  const dt=Math.min(.12,(now-last)/1000)*knobs[12].input.value/100
@@ -80,6 +82,7 @@ function frame(now){
 requestAnimationFrame(frame)
 
 function view(i){
+ if(customOn&&i!==3)i=3
  mode=i;document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',i===j));draw()
 }
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>view(i))
@@ -88,6 +91,14 @@ $('#reset').onclick=()=>{dynamic=whole=defaults;layers=defaults;switches();knobs
 function draw(){
  if(!program)return
  const u=n=>gl.getUniformLocation(program,n),v=knobs.map(k=>+k.input.value)
+ if(customOn){
+  gl.uniform1i(u('customOn'),1)
+  gl.uniform2f(u('customSize'),customWidth,customHeight)
+  gl.drawArrays(gl.TRIANGLES,0,3)
+  $('#note').textContent='自定义背景 · '+customWidth+' × '+customHeight+' · 显示原始图片'
+  return
+ }
+ gl.uniform1i(u('customOn'),0)
  gl.uniform1i(u('mode'),mode)
  gl.uniform3f(u('settings'),on?v[0]/100:0,v[1],v[2]/100)
  gl.uniform3fv(u('params[0]'),mats.flatMap((m,i)=>[m[1]/100,v[i+3]/100,m[3]]))
@@ -158,7 +169,7 @@ async function boot(){
  void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`)
  shader(gl.FRAGMENT_SHADER,`
  precision highp float;
- uniform highp sampler2D tex[8]; uniform float zones[9]; uniform vec3 diffuser; uniform vec2 drift[8]; uniform vec3 pan;
+ uniform highp sampler2D tex[8]; uniform highp sampler2D customTex; uniform vec2 customSize; uniform int customOn; uniform float zones[9]; uniform vec3 diffuser; uniform vec2 drift[8]; uniform vec3 pan;
  uniform vec3 params[9],tints[9],keys[9],settings;
  uniform int mode;
  out vec4 result;
@@ -167,6 +178,15 @@ async function boot(){
  void main(){
  ivec2 q=ivec2(gl_FragCoord.xy);q.y=1599-q.y;
  vec2 pos=(vec2(q)+.5)/vec2(2751.,1600.);
+ if(customOn==1){
+  vec2 cuv=vec2(q)/vec2(2751.,1600.);
+  float canvasAspect=2751./1600.,imageAspect=customSize.x/max(customSize.y,1.);
+  if(imageAspect>canvasAspect)cuv.x=(cuv.x-.5)*(canvasAspect/imageAspect)+.5;
+  else cuv.y=(cuv.y-.5)*(imageAspect/canvasAspect)+.5;
+  vec4 photo=texture(customTex,cuv);
+  result=vec4(mix(vec3(17.,18.,24.)/255.,photo.rgb,photo.a),1.);
+  return;
+ }
  // Constant displacement throughout each card, easing only outside its outline.
  vec2 p=pos*vec2(1200.,698.);
  vec2 a=p-vec2(225.5,449.);
@@ -236,10 +256,35 @@ async function boot(){
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img)
  }
+ customTexture=gl.createTexture()
+ gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,customTexture)
+ for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE)
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([17,18,24,255]))
  gl.uniform1iv(gl.getUniformLocation(p,'tex[0]'),[0,1,2,3,4,5,6,7])
+ gl.uniform1i(gl.getUniformLocation(p,'customTex'),8)
+ gl.uniform1i(gl.getUniformLocation(p,'customOn'),0)
+ gl.uniform2f(gl.getUniformLocation(p,'customSize'),1,1)
  gl.uniform3fv(gl.getUniformLocation(p,'tints[0]'),mats.flatMap(m=>m[5]))
  gl.uniform3fv(gl.getUniformLocation(p,'keys[0]'),mats.flatMap(m=>m[4].match(/../g).map(x=>parseInt(x,16)/255)))
- program=p;draw()
+ program=p
+ let savedBackground=null
+ try{savedBackground=await readStoredBackground()}catch(e){console.warn('读取背景失败',e)}
+ if(savedBackground&&savedBackground.blob instanceof Blob){
+  try{
+   const img=await loadPicture(savedBackground.blob)
+   uploadCustomTexture(img)
+   customWidth=img.naturalWidth||img.width;customHeight=img.naturalHeight||img.height
+   customRecord={name:typeof savedBackground.name==='string'&&savedBackground.name?savedBackground.name:'自定义图片'}
+   customOn=true
+   setBackgroundStatus('当前：自定义背景 · '+customRecord.name+'（'+customWidth+' × '+customHeight+'）')
+  }catch(e){
+   console.warn('恢复背景失败',e)
+   setBackgroundStatus('已保存的背景无法读取，当前使用默认插画',true)
+  }
+ }
+ syncBackgroundUI()
+ draw()
 }
 const welcome=$('#welcome')
 function startWelcomeExit(){
@@ -267,9 +312,140 @@ $('#timer-settings').onclick=()=>{location.href='settings.html'}
 window.addEventListener('storage',e=>{if(e.key===timerConfig.KEY||e.key===null)syncTimerSummary()})
 syncTimerSummary()
 
-
-
-
+function setBackgroundStatus(text,error=false){
+ const el=$('#bg-summary');if(!el)return
+ el.textContent=text;el.classList.toggle('error',!!error)
+}
+function syncBackgroundUI(){
+ const upload=$('#bg-upload'),restore=$('#bg-reset')
+ if(!upload||!restore)return
+ upload.disabled=bgBusy||!program
+ restore.disabled=bgBusy||!customOn
+ restore.hidden=!customOn
+ upload.textContent=customOn?'更换图片':'上传图片'
+ document.documentElement.classList.toggle('custom-bg',customOn)
+ document.querySelectorAll('nav button').forEach((b,i)=>{
+  b.disabled=customOn&&i!==3
+  if(customOn&&i!==3)b.title='自定义背景只显示图片；材质掩码和透光图仅适用于默认插画'
+  else if(b.title)b.removeAttribute('title')
+ })
+ for(const sel of ['#switch','#dynamic','#whole','#layers','#reset']){
+  const el=$(sel);if(el)el.disabled=customOn
+ }
+ document.querySelectorAll('aside input[type=range]').forEach(el=>{el.disabled=customOn})
+}
+function bgDb(){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB){reject(new Error('浏览器不支持本地图片存储'));return}
+  const req=indexedDB.open(BG_DB,1)
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains(BG_STORE))db.createObjectStore(BG_STORE)}
+  req.onsuccess=()=>resolve(req.result)
+  req.onerror=()=>reject(req.error||new Error('无法打开本地图片存储'))
+  req.onblocked=()=>reject(new Error('本地图片存储被占用'))
+ })
+}
+async function readStoredBackground(){
+ const db=await bgDb()
+ try{
+  return await new Promise((resolve,reject)=>{
+   const req=db.transaction(BG_STORE,'readonly').objectStore(BG_STORE).get(BG_KEY)
+   req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||new Error('读取失败'))
+  })
+ }finally{db.close()}
+}
+async function writeStoredBackground(record){
+ const db=await bgDb()
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction(BG_STORE,'readwrite');tx.objectStore(BG_STORE).put(record,BG_KEY)
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('保存失败'));tx.onabort=()=>reject(tx.error||new Error('保存被中止'))
+  })
+ }finally{db.close()}
+}
+async function clearStoredBackground(){
+ const db=await bgDb()
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction(BG_STORE,'readwrite');tx.objectStore(BG_STORE).delete(BG_KEY)
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('清除失败'));tx.onabort=()=>reject(tx.error||new Error('清除被中止'))
+  })
+ }finally{db.close()}
+}
+function loadPicture(blob){
+ return new Promise((resolve,reject)=>{
+  const url=URL.createObjectURL(blob),img=new Image()
+  img.onload=()=>{URL.revokeObjectURL(url);resolve(img)}
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('无法解码这张图片'))}
+  img.src=url
+ })
+}
+function uploadCustomTexture(img){
+ if(!customTexture)throw new Error('渲染器尚未准备好')
+ gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,customTexture)
+ gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img)
+ if(gl.getError()!==gl.NO_ERROR)throw new Error('无法把图片上传到显卡')
+}
+function canvasToBlob(canvas,type,quality){return new Promise(resolve=>canvas.toBlob(resolve,type,quality))}
+async function prepareBackground(file){
+ if(!file||typeof file.type!=='string'||!file.type.startsWith('image/'))throw new Error('请选择图片文件')
+ if(file.size>BG_MAX_FILE)throw new Error('图片文件太大（最大 64 MB）')
+ const img=await loadPicture(file)
+ const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height
+ if(!w||!h)throw new Error('无法读取图片尺寸')
+ const keepTypes=['image/png','image/jpeg','image/webp','image/avif']
+ let blob=file,outW=w,outH=h
+ if(Math.max(w,h)>BG_MAX_DIM||file.size>BG_MAX_KEEP||!keepTypes.includes(file.type)){
+  const scale=Math.min(1,BG_MAX_DIM/Math.max(w,h))
+  outW=Math.max(1,Math.round(w*scale));outH=Math.max(1,Math.round(h*scale))
+  const c=document.createElement('canvas');c.width=outW;c.height=outH
+  const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,outW,outH)
+  let converted=await canvasToBlob(c,'image/webp',.93)
+  if(!converted)converted=await canvasToBlob(c,'image/jpeg',.92)
+  if(!converted)throw new Error('图片压缩失败')
+  blob=converted
+ }
+ return {blob,width:outW,height:outH}
+}
+async function changeBackground(file){
+ if(bgBusy)return
+ bgBusy=true;setBackgroundStatus('正在处理图片…');syncBackgroundUI()
+ try{
+  const prepared=await prepareBackground(file)
+  const img=await loadPicture(prepared.blob)
+  if(!program||!customTexture)throw new Error('场景还在加载，请稍后再试')
+  uploadCustomTexture(img)
+  const record={blob:prepared.blob,name:(file.name||'自定义图片').slice(0,120),width:prepared.width,height:prepared.height,updatedAt:Date.now()}
+  let persisted=true
+  try{await writeStoredBackground(record)}catch(e){persisted=false;console.warn('保存背景失败',e)}
+  customWidth=prepared.width;customHeight=prepared.height;customRecord={name:record.name};customOn=true
+  setBackgroundStatus(persisted?'当前：自定义背景 · '+record.name+'（'+prepared.width+' × '+prepared.height+'）':'已应用图片，但浏览器未能保存，刷新后会恢复默认插画')
+  mode=3;document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',i===3))
+  syncBackgroundUI();draw()
+ }catch(e){
+  console.warn('上传背景失败',e)
+  setBackgroundStatus('上传失败：'+((e&&e.message)||'无法读取这张图片'),true)
+ }finally{
+  bgBusy=false
+  const input=$('#bg-file');if(input)input.value=''
+  syncBackgroundUI()
+ }
+}
+async function restoreDefaultBackground(){
+ if(bgBusy||!customOn)return
+ bgBusy=true;setBackgroundStatus('正在恢复默认背景…');syncBackgroundUI()
+ try{
+  let cleared=true
+  try{await clearStoredBackground()}catch(e){cleared=false;console.warn('清除背景失败',e)}
+  customOn=false;customRecord=null;customWidth=1;customHeight=1
+  mode=3;view(3)
+  setBackgroundStatus(cleared?'当前：默认插画':'已切回默认插画，但本地缓存清除失败')
+ }finally{bgBusy=false;syncBackgroundUI()}
+}
+$('#bg-upload').onclick=()=>{if(!bgBusy&&program)$('#bg-file').click()}
+$('#bg-file').onchange=e=>{const file=e.target.files&&e.target.files[0];if(file)changeBackground(file)}
+$('#bg-reset').onclick=restoreDefaultBackground
+syncBackgroundUI()
 
 
 
