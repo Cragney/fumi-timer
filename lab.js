@@ -68,7 +68,7 @@ let floatTime=0, easeIn=0
 $('#whole').onclick=()=>{whole=!whole;panFade=0;switches();view(3)}
 function frame(now){
  requestAnimationFrame(frame)
- if(!program||!on||mode!==3||customOn||(!dynamic&&!layers&&!whole)){last=now;return}
+ if(!program||!on||mode!==3||(!dynamic&&(customOn||(!layers&&!whole)))){last=now;return}
 
  if(now-last<32)return
  const dt=Math.min(.12,(now-last)/1000)*knobs[12].input.value/100
@@ -82,7 +82,7 @@ function frame(now){
 requestAnimationFrame(frame)
 
 function view(i){
- if(customOn&&i!==3)i=3
+ if(customOn&&i===1)i=3
  mode=i;document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',i===j));draw()
 }
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>view(i))
@@ -91,14 +91,8 @@ $('#reset').onclick=()=>{dynamic=whole=defaults;layers=defaults;switches();knobs
 function draw(){
  if(!program)return
  const u=n=>gl.getUniformLocation(program,n),v=knobs.map(k=>+k.input.value)
- if(customOn){
-  gl.uniform1i(u('customOn'),1)
-  gl.uniform2f(u('customSize'),customWidth,customHeight)
-  gl.drawArrays(gl.TRIANGLES,0,3)
-  $('#note').textContent='自定义背景 · '+customWidth+' × '+customHeight+' · 显示原始图片'
-  return
- }
- gl.uniform1i(u('customOn'),0)
+ gl.uniform1i(u('customOn'),customOn?1:0)
+ gl.uniform2f(u('customSize'),customWidth,customHeight)
  gl.uniform1i(u('mode'),mode)
  gl.uniform3f(u('settings'),on?v[0]/100:0,v[1],v[2]/100)
  gl.uniform3fv(u('params[0]'),mats.flatMap((m,i)=>[m[1]/100,v[i+3]/100,m[3]]))
@@ -126,7 +120,8 @@ function draw(){
  const weight=whole?Math.min(1.5,amp*2)*panFade*panFade*(3-2*panFade):0
  gl.uniform3f(u("pan"),weight*.85*Math.sin(.49*panTime),weight*1.8*Math.sin(.72*panTime),weight)
  gl.drawArrays(gl.TRIANGLES,0,3)
- $('#note').textContent=['高清底图 · 2751 × 1600','颜色对应右侧材质标记','黑色 0%　—　白色 100%　·　与光源强度无关',on?'线性空间合成　·　2751 × 1600':'背光关闭　·　显示原始像素'][mode]
+ const caption=customOn?'自定义背景 · '+customWidth+' × '+customHeight+' · '+['上传原图','','估算透光率 · 黑色 0% 至白色 100%',on?'自适应背光':'背光关闭'][mode]:['高清底图 · 2751 × 1600','颜色对应右侧材质标记','黑色 0%　—　白色 100%　·　与光源强度无关',on?'线性空间合成　·　2751 × 1600':'背光关闭　·　显示原始像素'][mode]
+ if($('#note').textContent!==caption)$('#note').textContent=caption
 }
 const stage=$('#stage')
 function expand(active){
@@ -178,15 +173,30 @@ async function boot(){
  void main(){
  ivec2 q=ivec2(gl_FragCoord.xy);q.y=1599-q.y;
  vec2 pos=(vec2(q)+.5)/vec2(2751.,1600.);
+ vec3 src,energy;
  if(customOn==1){
-  vec2 cuv=vec2(q)/vec2(2751.,1600.);
+  vec2 cuv=pos;
   float canvasAspect=2751./1600.,imageAspect=customSize.x/max(customSize.y,1.);
   if(imageAspect>canvasAspect)cuv.x=(cuv.x-.5)*(canvasAspect/imageAspect)+.5;
   else cuv.y=(cuv.y-.5)*(imageAspect/canvasAspect)+.5;
   vec4 photo=texture(customTex,cuv);
-  result=vec4(mix(vec3(17.,18.,24.)/255.,photo.rgb,photo.a),1.);
-  return;
- }
+  src=mix(vec3(17.,18.,24.)/255.,photo.rgb,photo.a);
+  if(mode==0||(mode==3&&settings.x==0.)){result=vec4(src,1.);return;}
+  // Use the image pyramid as a local average, reducing its weight at sharp edges.
+  vec4 coarse=textureLod(customTex,cuv,3.);
+  vec3 base=mix(vec3(17.,18.,24.)/255.,coarse.rgb,coarse.a);
+  vec3 luma=vec3(.2126,.7152,.0722);
+  float y=dot(src,luma),delta=y-dot(base,luma);
+  float local=y-.36*delta*exp(-64.*delta*delta);
+  float chroma=max(src.r,max(src.g,src.b))-min(src.r,min(src.g,src.b));
+  float warm=smoothstep(.02,.11,src.r-src.b)*(1.-smoothstep(.22,.48,src.r-src.b))
+            *smoothstep(-.04,.04,src.g-src.b)*smoothstep(-.03,.06,src.r-src.g)*smoothstep(.31,.65,y);
+  float bright=smoothstep(.25,.94,local);
+  float raw=.04+.51*bright+.26*chroma*smoothstep(.15,.65,local)+.13*smoothstep(.03,.21,delta);
+  float transmission=mix(.02+.89*pow(clamp(raw,0.,1.),settings.z),.035,warm)*photo.a;
+  if(mode==2){result=vec4(vec3(transmission),1.);return;}
+  energy=transmission*mix(vec3(1.),src,.24);
+ }else{
  // Constant displacement throughout each card, easing only outside its outline.
  vec2 p=pos*vec2(1200.,698.);
  vec2 a=p-vec2(225.5,449.);
@@ -210,13 +220,13 @@ async function boot(){
  for(int k=0;k<8;k++) shift=mix(shift,drift[k],objectMask[k]);
  bool moving=dot(shift,shift)>0.;
  vec2 coord=pos+shift/vec2(1200.,698.);
- vec3 src=(moving?texture(tex[0],coord).rgb:texelFetch(tex[0],q,0).rgb);
+ src=(moving?texture(tex[0],coord).rgb:texelFetch(tex[0],q,0).rgb);
 
  if(mode==0||(mode==3&&settings.x==0.)){result=vec4(texelFetch(tex[0],q,0).rgb,1);return;}
  vec3 w[3],f[3];
  w[0]=(moving?texture(tex[1],coord).rgb:texelFetch(tex[1],q,0).rgb);w[1]=(moving?texture(tex[2],coord).rgb:texelFetch(tex[2],q,0).rgb);w[2]=(moving?texture(tex[3],coord).rgb:texelFetch(tex[3],q,0).rgb);
  f[0]=(moving?texture(tex[4],coord).rgb:texelFetch(tex[4],q,0).rgb);f[1]=(moving?texture(tex[5],coord).rgb:texelFetch(tex[5],q,0).rgb);f[2]=(moving?texture(tex[6],coord).rgb:texelFetch(tex[6],q,0).rgb);
- vec3 key=vec3(0),energy=vec3(0);float map=0.;
+ vec3 key=vec3(0);energy=vec3(0);float map=0.;
  for(int i=0;i<9;i++){
  float coverage=w[i/3][i%3];if(coverage==0.)continue;
  float trans=mix(params[i].x,params[i].y,pow(f[i/3][i%3],params[i].z*settings.z));
@@ -224,6 +234,7 @@ async function boot(){
  }
  if(mode==1){result=vec4(key,1);return;}
  if(mode==2){result=vec4(vec3(map),1);return;}
+ }
  vec2 uv=vec2(q)/vec2(2751.,1600.);
  float field=.91+.14*(1.-uv.y)+.07*(uv.x-.5);
  // Stationary broad regions, no translated light source.
@@ -325,14 +336,15 @@ function syncBackgroundUI(){
  upload.textContent=customOn?'更换图片':'上传图片'
  document.documentElement.classList.toggle('custom-bg',customOn)
  document.querySelectorAll('nav button').forEach((b,i)=>{
-  b.disabled=customOn&&i!==3
-  if(customOn&&i!==3)b.title='自定义背景只显示图片；材质掩码和透光图仅适用于默认插画'
+  if(i===0)b.textContent=customOn?'上传原图':'高清底图'
+  b.disabled=customOn&&i===1
+  if(customOn&&i===1)b.title='上传图片使用亮度与颜色估算透光率，没有语义分割掩码'
   else if(b.title)b.removeAttribute('title')
  })
- for(const sel of ['#switch','#dynamic','#whole','#layers','#reset']){
+ for(const sel of ['#whole','#layers']){
   const el=$(sel);if(el)el.disabled=customOn
  }
- document.querySelectorAll('aside input[type=range]').forEach(el=>{el.disabled=customOn})
+ document.querySelectorAll('#materials input[type=range]').forEach(el=>{el.disabled=customOn})
 }
 function bgDb(){
  return new Promise((resolve,reject)=>{
@@ -384,6 +396,8 @@ function uploadCustomTexture(img){
  gl.activeTexture(gl.TEXTURE8);gl.bindTexture(gl.TEXTURE_2D,customTexture)
  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img)
+ gl.generateMipmap(gl.TEXTURE_2D)
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST)
  if(gl.getError()!==gl.NO_ERROR)throw new Error('无法把图片上传到显卡')
 }
 function canvasToBlob(canvas,type,quality){return new Promise(resolve=>canvas.toBlob(resolve,type,quality))}
