@@ -36,7 +36,9 @@ body:has(.expanded) :is(header,aside,nav,#note){display:none}
 #stage.expanded canvas{cursor:zoom-in}
 #stage:fullscreen canvas{cursor:default}
 button:disabled,input[type=range]:disabled{opacity:.35;cursor:not-allowed;pointer-events:none}
-html.custom-bg #global,html.custom-bg #materials,html.custom-bg #motion{opacity:.42}
+html.custom-bg #materials,html.custom-bg #whole,html.custom-bg #layers,html.custom-bg aside .line:has(+ #materials){display:none}
+html.custom-bg #materials+.line small{font-size:0}
+html.custom-bg #materials+.line small:after{content:"根据亮度、颜色与纹理估算透光率";font-size:12px}
 #bg-actions{display:flex;align-items:center;gap:8px;flex:none}
 #bg-upload{border:1px solid #6a5442;color:var(--gold);padding:7px 13px}
 #bg-reset{border:1px solid #4a4b5a;padding:7px 13px}
